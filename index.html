@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-Quad Bike : 3D model</title>
+<style>
+  html,body{margin:0;height:100%;background:#e7e9ed;font-family:system-ui,"Segoe UI",Roboto,sans-serif;color:#1b1d22;overflow:hidden}
+  #stage{position:fixed;inset:0;touch-action:none;cursor:grab}
+  #stage:active{cursor:grabbing}
+  canvas{display:block}
+  header{position:fixed;top:18px;left:22px;pointer-events:none}
+  h1{margin:0;font-size:22px;font-weight:700}
+  p{margin:4px 0 0;font-size:14px;color:#5b616b}
+  .bar{position:fixed;bottom:22px;left:0;right:0;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;padding:0 12px}
+  button{font:inherit;font-weight:600;font-size:15px;padding:14px 22px;border:0;border-radius:999px;background:#1b1d22;color:#fff;cursor:pointer}
+  button[aria-pressed="false"]{background:#fff;color:#1b1d22;box-shadow:inset 0 0 0 2px #1b1d22}
+  button:focus-visible{outline:3px solid #3b82c4;outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<header><h1>E-Quad Bike : 3D model</h1><p>Drag to turn, pinch to zoom.</p></header>
+<div class="bar">
+  <button id="spin" aria-pressed="true">Auto-spin</button>
+  <button id="panels" aria-pressed="true">Body panels</button>
+  <button id="cover" aria-pressed="false">Sports cover</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// Units are metres. Front of the cart is -x. Dimensions are read off the hand sketch.
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe7e9ed);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+const stage = document.getElementById('stage');
+stage.appendChild(renderer.domElement);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa0aa, 0.95));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(3, 5, 2); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left:-3, right:3, top:3, bottom:-3});
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({opacity:0.18}));
+ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+
+const M = (c, r=0.6, m=0) => new THREE.MeshStandardMaterial({color:c, roughness:r, metalness:m});
+const mat = {frame:M(0xeef1f4,.5,.2), deck:M(0xb4b7bc,.8), panel:M(0xbcd8ef,.6), dark:M(0x23262c,.7),
+  tire:M(0x2e2e30,.95), rim:M(0x6a6e75,.5,.4), hub:M(0xdfe2e6,.4,.5), wire:M(0xe8590c,.5),
+  red:M(0xd64545,.6), green:M(0x2f9e44,.6), batt:M(0x4a6a96,.6), ctrl:M(0x3a3f47,.6), belt:M(0x15171a,.9)};
+
+const root = new THREE.Group(); scene.add(root);
+const body = new THREE.Group(); root.add(body);   // toggled by "Body panels"
+const P = (x,y,z) => new THREE.Vector3(x,y,z);
+const shade = o => { o.castShadow = true; o.receiveShadow = true; return o; };
+
+function box(w,h,d,m,x,y,z,parent=root,rz=0){
+  const o = shade(new THREE.Mesh(new THREE.BoxGeometry(w,h,d), m));
+  o.position.set(x,y,z); o.rotation.z = rz; parent.add(o); return o;
+}
+function link(a,b,r,m,parent=root){
+  const d = b.clone().sub(a), len = d.length();
+  const o = shade(new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,10), m));
+  o.position.copy(a).add(b).multiplyScalar(0.5);
+  o.quaternion.setFromUnitVectors(P(0,1,0), d.normalize());
+  parent.add(o); return o;
+}
+const tube = (a,b,r=0.022,m=mat.frame,p=root) => link(P(...a),P(...b), m===mat.frame ? r*0.6 : r, m, p);
+function cylZ(r,len,m,x,y,z){
+  const o = shade(new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,32), m));
+  o.rotation.x = Math.PI/2; o.position.set(x,y,z); root.add(o); return o;
+}
+const elec = new THREE.Group(); root.add(elec);   // battery, controller, port, wiring (hidden under the sports cover)
+mat.spring = M(0xf2b705,.4,.3);
+mat.paint = new THREE.MeshStandardMaterial({color:0xc2362f, roughness:.3, metalness:.5});
+mat.glass = new THREE.MeshStandardMaterial({color:0x10161d, roughness:.1, metalness:.6, side:THREE.DoubleSide});
+// coil-over shock: a = lower mount, b = upper mount
+function coilover(a,b,r=0.05,coils=9){
+  const d = b.clone().sub(a), len = d.length(), n = coils*14, pts = [];
+  for (let i=0;i<=n;i++){ const t=i/n, ang=t*coils*Math.PI*2; pts.push(P(Math.cos(ang)*r, -len*0.4+t*len*0.8, Math.sin(ang)*r)); }
+  const g = new THREE.Group();
+  g.add(shade(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n*2, 0.008, 6, false), mat.spring)));
+  g.add(shade(new THREE.Mesh(new THREE.CylinderGeometry(0.014,0.014,len,10), mat.hub)));
+  const sl = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.026,0.026,len*0.45,12), mat.dark)); sl.position.y = -len*0.27; g.add(sl);
+  g.position.copy(a).add(b).multiplyScalar(0.5);
+  g.quaternion.setFromUnitVectors(P(0,1,0), d.normalize());
+  root.add(g);
+}
+function wire(pts){ for(let i=0;i<pts.length-1;i++) tube(pts[i],pts[i+1],0.008,mat.wire,elec); }
+
+// ---- Main chassis (top view: 2.8 m x 0.9 m) ----
+const L = 0.40, TOP = 1.0, MID = 0.66, DK = 0.56;
+const cage = new THREE.Group(); root.add(cage);
+const ct = (a,b,r=0.022) => tube(a,b,r,mat.frame,cage);
+for (const z of [-0.45, 0.45]) {
+  tube([-1.4,L,z],[1.4,L,z]);                // lower rail
+  tube([-1.05,DK-0.01,z],[0.475,DK-0.01,z]); // deck rail
+  ct([-1.025,TOP,z],[1.325,TOP,z]);          // top rail
+  ct([-1.0,MID,z],[0.425,MID,z]);            // mid rail
+  for (const x of [-1.025,-0.275,0.425]) ct([x,L,z],[x,TOP,z]);   // uprights
+  ct([-1.4,L,z],[-1.025,TOP-0.05,z]);            // front strut
+  ct([0.475,L,z],[1.325,TOP,z]);             // rear strut
+}
+for (const x of [-1.4,-1.05,-0.3,0.4,0.75,1.4]) tube([x,L,-0.45],[x,L,0.45],0.02);
+for (const x of [-1.025,-0.275,0.425]) ct([x,TOP,-0.45],[x,TOP,0.45],0.02);
+ct([0.9,0.70,-0.45],[0.9,0.70,0.45],0.02);   // shock cross-member
+ct([-1.025,TOP,-0.45],[-1.025,TOP,0.45],0.032);  // heavier front-top cross rod
+ct([-1.2,0.693,-0.45],[-1.2,0.693,0.45],0.026);  // second rod joining the front struts
+
+// ---- Body panels ----
+box(1.525,0.025,0.88,mat.deck,-0.2875,DK,0,body);                 // deck
+box(0.35,0.02,0.88,mat.panel,-1.225,L+0.02,0,body);               // front tray
+box(0.02,0.666,0.88,mat.panel,-1.2125,0.675,0,body,-0.6);         // sloped front plate
+box(0.02,1.04,0.88,mat.panel,0.9,0.70,0,body,-0.957);
+// rods along the ends of the body panels
+for (const [x,y] of [[-1.4,0.42],[-1.025,TOP-0.05],[-1.05,DK],[0.475,DK],[1.325,TOP]]) tube([x,y,-0.45],[x,y,0.45],0.022,mat.frame,body);             // sloped rear plate
+
+// ---- Steering axle with hexagonal frame (front) ----
+const FX = -0.6;
+for (const s of [-1,1]) {
+  const pts = [[-1.0,.45],[-0.9,.82],[-0.3,.82],[-0.2,.45]];
+  for (let i=0;i<3;i++) tube([pts[i][0],0.44,pts[i][1]*s],[pts[i+1][0],0.44,pts[i+1][1]*s]);
+  box(0.12,0.08,0.1,mat.dark,FX,0.37,0.82*s);
+}
+tube([FX,0.44,-0.82],[FX,0.44,0.82]);
+tube([FX,0.32,-1.12],[FX,0.32,1.12],0.025,mat.hub);
+
+// front suspension: coil-overs from the axle up to the frame
+for (const s of [-1,1]) coilover(P(-0.45,0.35,0.72*s), P(-0.45,MID,0.45*s));
+
+// steering column + handlebar
+tube([FX,0.44,0],[-0.38,1.18,0],0.028);
+tube([-0.38,1.2,-0.4],[-0.38,1.2,0.4],0.02,mat.dark);
+for (const s of [-1,1]) {
+  tube([-0.38,1.2,0.4*s],[-0.46,1.2,0.5*s],0.02,mat.dark);          // swept-back ends
+  tube([-0.46,1.2,0.46*s],[-0.46,1.2,0.62*s],0.03,mat.belt);        // grips
+  box(0.06,0.05,0.07,mat.dark,-0.47,1.2,0.43*s);                    // lever housing
+  tube([-0.5,1.225,0.44*s],[-0.68,1.22,0.37*s],0.01,mat.red);       // brake lever
+}
+tube([-0.46,1.2,-0.5],[-0.46,1.2,-0.57],0.037,mat.wire);            // throttle twist-grip ring (right hand)
+
+// ---- Rear axle, bearings, motor and belt ----
+const RX = 1.2;
+tube([RX,0.32,-1.12],[RX,0.32,1.12],0.03,mat.hub);
+for (const s of [-1,1]) box(0.1,0.1,0.1,mat.dark,RX,0.37,0.4*s);
+// swing arm: pivots on the frame at x=0.55, carries the axle, sprung by two coil-overs
+const PV = 0.55;
+tube([PV,0.44,-0.42],[PV,0.44,0.42],0.03,mat.hub);
+for (const s of [-1,1]) {
+  tube([PV,0.44,0.38*s],[RX,0.32,0.38*s],0.026);
+  tube([PV,0.44,0.38*s],[0.95,0.34,0.38*s],0.018);
+  coilover(P(0.95,0.36,0.28*s), P(0.9,0.70,0.28*s));
+}
+tube([0.95,0.34,-0.38],[0.95,0.34,0.38],0.02);
+cylZ(0.08,0.18,mat.ctrl,0.74,0.46,-0.2);
+cylZ(0.04,0.03,mat.rim,0.74,0.46,-0.05);
+cylZ(0.09,0.03,mat.rim,RX,0.32,-0.05);
+{
+  const a = P(0.74,0.46,-0.05), b = P(RX,0.32,-0.05);
+  const n = b.clone().sub(a).normalize(); const perp = P(-n.y,n.x,0);
+  link(a.clone().addScaledVector(perp,0.04), b.clone().addScaledVector(perp,0.09), 0.008, mat.belt);
+  link(a.clone().addScaledVector(perp,-0.04), b.clone().addScaledVector(perp,-0.09), 0.008, mat.belt);
+}
+
+// ---- Electrics (raised onto a tray above the deck) ----
+box(0.52,0.015,0.8,mat.deck,0.16,0.585,0,elec);                  // battery tray
+box(0.475,0.12,0.34,mat.ctrl,0.16,0.65,-0.2,elec);               // controller
+box(0.475,0.12,0.34,mat.batt,0.16,0.65,0.2,elec);                // battery pack
+box(0.07,0.07,0.03,mat.green,0.25,0.64,0.465,elec);              // charging port
+tube([0.25,0.4,0.45],[0.25,0.62,0.465],0.02,mat.frame,elec);               // port bracket
+wire([[0.4,0.67,-0.2],[0.6,0.62,-0.2],[0.68,0.46,-0.2]]);   // controller to motor
+wire([[0.4,0.62,0.2],[0.45,0.62,0],[0.4,0.62,-0.2]]);       // battery to controller
+wire([[0.25,0.64,0.45],[0.25,0.64,0.37]]);                  // charging port to battery
+wire([[-0.44,1.2,-0.48],[-0.39,1.12,-0.03],[-0.46,0.72,0],[-0.2,0.67,-0.15],[-0.075,0.67,-0.2]]); // throttle to controller
+wire([[-0.5,1.2,0.44],[-0.39,1.12,0.03],[-0.46,0.72,0],[-0.2,0.67,-0.05],[-0.075,0.67,-0.12]]);   // brake to controller
+
+// grey cover over the battery and controller (part of the body panels, so it hides with them)
+{
+  const grey = M(0x8a8f96,.5,.3);
+  box(0.56,0.16,0.84,grey,0.16,0.67,0,body);
+  for (const z of [-0.2,0.2]) box(0.5,0.012,0.04,M(0x6d727a,.5,.3),0.16,0.756,z,body);   // top ribs
+  for (const z of [-0.42,0.42]) box(0.05,0.05,0.012,M(0x3a3d43,.6),0.16,0.7,z*1.0,body);   // side latches
+}
+
+// footrests, set between the front and rear suspension
+for (const s of [-1,1]) {
+  box(0.5,0.02,0.3,mat.dark,0.2,0.385,0.62*s);
+  for (let i=0;i<5;i++) box(0.014,0.012,0.3,mat.hub,0.0+i*0.1,0.4,0.62*s);
+  tube([-0.05,0.39,0.78*s],[0.45,0.39,0.78*s]);
+  tube([0.0,0.4,0.45*s],[0.0,0.39,0.78*s]);
+  tube([0.4,0.4,0.45*s],[0.4,0.39,0.78*s]);
+}
+
+// ---- Wheels ----
+function wheel(x,z){
+  const g = new THREE.Group(); g.position.set(x,0.32,z);
+  const R = 0.32, W = 0.28, s = Math.sign(z);
+  const tire = shade(new THREE.Mesh(new THREE.CylinderGeometry(R,R,W,40), mat.tire));
+  tire.rotation.x = Math.PI/2; g.add(tire);
+  for (let i=0;i<24;i++){
+    const a = i/24*Math.PI*2;
+    box(0.035,0.05,W,mat.tire,Math.cos(a)*R,Math.sin(a)*R,0,g,a);
+  }
+  const rim = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.2,W+0.02,32), mat.rim));
+  rim.rotation.x = Math.PI/2; g.add(rim);
+  const hub = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,W+0.12,20), mat.hub));
+  hub.rotation.x = Math.PI/2; g.add(hub);
+  for (let i=0;i<6;i++){
+    const a = i/6*Math.PI*2;
+    const b = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.014,0.014,0.03,10), mat.hub));
+    b.rotation.x = Math.PI/2; b.position.set(Math.cos(a)*0.11,Math.sin(a)*0.11,s*(W/2+0.02)); g.add(b);
+  }
+  root.add(g);
+}
+for (const s of [-1,1]) { wheel(FX,0.95*s); wheel(RX,0.95*s); }
+
+// ---- Sports cover: ATV-style bodywork (nose, spider-web side panels, seat, raised tail, wheelie bar) ----
+const cover = new THREE.Group(); cover.visible = false; root.add(cover);
+{
+  const steel = M(0x9aa0a8,.35,.8), white = M(0xf4f4f4,.4), seatM = M(0x17171a,.85);
+  const black = new THREE.MeshStandardMaterial({color:0x0e0e11, roughness:.25, metalness:.6});
+  const lamp = new THREE.MeshStandardMaterial({color:0xffffff, emissive:0xffffff, emissiveIntensity:.9, side:THREE.DoubleSide});
+  const tail = new THREE.MeshStandardMaterial({color:0xff2b2b, emissive:0xff2b2b, emissiveIntensity:.8});
+  const screen = new THREE.MeshStandardMaterial({color:0x7fe3ff, emissive:0x7fe3ff, emissiveIntensity:.7});
+
+  const red = new THREE.MeshStandardMaterial({color:0xc2362f, roughness:.3, metalness:.5});
+  const grayP = new THREE.MeshStandardMaterial({color:0x7d838c, roughness:.35, metalness:.6});
+  const darkG = new THREE.MeshStandardMaterial({color:0x2b2e33, roughness:.4, metalness:.5});
+  const seat2 = M(0x34363b,.85);
+
+  const ext = (shape, depth, bev, mt) => {
+    const geo = new THREE.ExtrudeGeometry(shape,{depth, bevelEnabled:bev>0, bevelThickness:bev, bevelSize:bev, bevelSegments:4, curveSegments:24});
+    geo.translate(0,0,-depth/2); return shape && geo;
+  };
+  // front nose with angular headlights and grille
+  const n = new THREE.Shape();
+  n.moveTo(-1.45,.47); n.lineTo(-1.55,.55); n.lineTo(-1.53,.76);
+  n.quadraticCurveTo(-1.2,.86,-.8,1.0); n.lineTo(-.62,1.0); n.lineTo(-.58,.47); n.closePath();
+  cover.add(shade(new THREE.Mesh(ext(n,.72,.04), red)));
+  for (const s of [-1,1]) {
+    const h = new THREE.Shape();
+    h.moveTo(.07*s,.6); h.lineTo(.35*s,.68); h.lineTo(.37*s,.77); h.lineTo(.12*s,.73); h.closePath();
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(h), lamp); m.rotation.y = -Math.PI/2; m.position.x = -1.595; cover.add(m);
+  }
+  box(0.02,0.07,0.14,seatM,-1.59,0.66,0,cover);          // grille
+  // spider-web side panels
+  const sp = new THREE.Shape();
+  sp.moveTo(-1.05,.5); sp.lineTo(-1.0,.92); sp.quadraticCurveTo(-.65,1.02,-.4,.82);
+  sp.quadraticCurveTo(-.25,.7,.1,.68); sp.lineTo(.3,.5); sp.closePath();
+  const spg = new THREE.ExtrudeGeometry(sp,{depth:.03, bevelEnabled:false, curveSegments:24});
+  for (const s of [-1,1]) { const m = shade(new THREE.Mesh(spg,[grayP,black])); m.position.z = s>0 ? .43 : -.46; cover.add(m); }
+  // seat
+  const st = new THREE.Shape();   // rider seat
+  st.moveTo(-.1,.56); st.lineTo(-.1,.76); st.quadraticCurveTo(.15,.84,.55,.84); st.lineTo(.55,.56); st.closePath();
+  cover.add(shade(new THREE.Mesh(ext(st,.44,.03), seatM)));
+  const pl = new THREE.Shape();   // raised passenger seat
+  pl.moveTo(.55,.56); pl.lineTo(.55,.95); pl.quadraticCurveTo(.8,1.0,1.1,.98); pl.quadraticCurveTo(1.17,.97,1.18,.88); pl.lineTo(1.18,.56); pl.closePath();
+  cover.add(shade(new THREE.Mesh(ext(pl,.44,.03), seat2)));
+  // passenger grab handle and foot pegs
+  for (const s of [-1,1]) {
+    tube([1.0,0.97,0.3*s],[1.14,1.1,0.3*s],0.017,steel,cover);
+    box(0.24,0.02,0.2,mat.dark,0.68,0.385,0.62*s,cover);
+    tube([0.68,0.4,0.45*s],[0.68,0.39,0.72*s],0.02,mat.frame,cover);
+  }
+  tube([1.14,1.1,-0.3],[1.14,1.1,0.3],0.017,steel,cover);
+  // raised rear fender sweeping up to the tail
+  const f = new THREE.Shape();
+  f.moveTo(.3,.58); f.lineTo(.3,.76); f.quadraticCurveTo(.85,.78,1.45,1.12);
+  f.lineTo(1.52,1.1); f.lineTo(1.5,.9); f.lineTo(1.2,.6); f.closePath();
+  cover.add(shade(new THREE.Mesh(ext(f,.8,.05), red)));
+  box(0.02,0.05,0.3,tail,1.57,1.0,0,cover);
+  // dash and brake levers
+  box(0.1,0.07,0.24,seatM,-0.4,1.26,0,cover);
+  box(0.004,0.05,0.18,screen,-0.348,1.26,0,cover);
+  // steel front bumper
+  tube([-1.45,0.5,-0.45],[-1.66,0.55,-0.3],0.02,steel,cover);
+  tube([-1.66,0.55,-0.3],[-1.66,0.55,0.3],0.02,steel,cover);
+  tube([-1.66,0.55,0.3],[-1.45,0.5,0.45],0.02,steel,cover);
+  for (const s of [-1,1]) tube([-1.66,0.55,0.3*s],[-1.63,0.82,0.28*s],0.02,steel,cover);
+  tube([-1.63,0.82,-0.28],[-1.63,0.82,0.28],0.02,steel,cover);
+  // dark side skirts closing the area under the seat
+  for (const s of [-1,1]) box(0.9,0.14,0.02,darkG,0.75,0.5,0.455*s,cover);
+  // quad-style fenders over all four wheels, with steel stays
+  const arch = (x, s, a0, a1) => {
+    const sh = new THREE.Shape();
+    sh.absarc(0,0,0.43,a0,a1,true); sh.absarc(0,0,0.375,a1,a0,false); sh.closePath();
+    const geo = new THREE.ExtrudeGeometry(sh,{depth:0.34, bevelEnabled:false, curveSegments:32});
+    geo.translate(0,0,-0.17);
+    const m = shade(new THREE.Mesh(geo, darkG)); m.position.set(x,0.32,0.95*s); cover.add(m);
+    tube([x,0.74,0.9*s],[x,0.6,0.46*s],0.017,steel,cover);
+  };
+  for (const s of [-1,1]) { arch(FX,s,3.3,-0.17); arch(RX,s,3.49,-0.35); }
+  // steel wheelie bar with white rollers
+  for (const s of [-1,1]) {
+    tube([1.35,0.45,0.4*s],[1.8,0.85,0.5*s],0.017,steel,cover);
+    tube([1.8,0.85,0.5*s],[1.8,0.85,0.68*s],0.017,steel,cover);
+    const r = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.08,0.1,24), white));
+    r.rotation.x = Math.PI/2; r.position.set(1.8,0.85,0.76*s); cover.add(r);
+  }
+  tube([1.8,0.85,-0.5],[1.8,0.85,0.5],0.017,steel,cover);
+}
+
+// ---- Camera control (drag, pinch, wheel) ----
+let th = 0.9, ph = 1.05, rad = 5.4, spin = true;
+const target = P(0,0.55,0);
+function place(){
+  camera.position.set(target.x + rad*Math.sin(ph)*Math.sin(th), target.y + rad*Math.cos(ph), target.z + rad*Math.sin(ph)*Math.cos(th));
+  camera.lookAt(target);
+}
+const clamp = (v,a,b) => Math.min(b, Math.max(a, v));
+const ptrs = new Map(); let pinch = 0;
+const dist = () => { const [a,b] = [...ptrs.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
+stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY}); if (ptrs.size===2) pinch = dist(); });
+stage.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX-p.x, dy = e.clientY-p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size===1){ th -= dx*0.006; ph = clamp(ph-dy*0.006, 0.2, 1.5); }
+  else if (ptrs.size===2){ const d = dist(); rad = clamp(rad*pinch/d, 2.5, 10); pinch = d; }
+});
+const end = e => ptrs.delete(e.pointerId);
+stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+stage.addEventListener('wheel', e => { e.preventDefault(); rad = clamp(rad*(1+e.deltaY*0.001), 2.5, 10); }, {passive:false});
+
+// ---- Buttons ----
+const toggle = (id, fn) => { const b = document.getElementById(id); b.addEventListener('click', () => { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); fn(on); }); };
+toggle('spin', on => spin = on);
+let bodyOn = true, coverOn = false;
+const sync = () => {
+  body.visible = bodyOn && !coverOn; cage.visible = !coverOn; elec.visible = !coverOn; cover.visible = coverOn;
+  mat.frame.color.set(coverOn ? 0x44474e : 0xeef1f4); mat.rim.color.set(coverOn ? 0x9aa0a8 : 0x6a6e75);
+};
+toggle('panels', on => { bodyOn = on; sync(); });
+toggle('cover', on => { coverOn = on; sync(); });
+
+function resize(){ renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+(function loop(){ if (spin && ptrs.size===0) th += 0.004; place(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
